@@ -9,7 +9,11 @@ import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SITE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'site');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SITE_DIR = join(ROOT, 'site');
+// Written for scripts/build-gh-pages.mjs, which stamps the Pages copy with it.
+// Outside site/ so it is never published by `openkbs site deploy`.
+const CATALOG_RUN = join(ROOT, '.build', 'catalog.json');
 const ORIGIN = 'https://alidealer.com';
 const API = 'https://ghzfcfbdwidurfqkjaateras4m0hnndz.lambda-url.eu-central-1.on.aws/';
 const ASSET_V = 27;
@@ -532,5 +536,14 @@ await writeFile(indexFile, index.replace(/(<!-- category-links -->)[\s\S]*?(<!--
     .replace(/(<!-- guide-links -->)[\s\S]*?(<!-- \/guide-links -->)/, `$1\n${guides.map(g =>
         `                <a href="${guidePath(g, 'en')}" data-en="${esc(g.title)}" data-he="${esc(g.titleHe || g.title)}">${esc(g.title)}</a>`).join('\n')}\n                $2`)
     .replace(/<nav class="cat-nav guide-nav"( hidden)?/, `<nav class="cat-nav guide-nav"${guides.length ? '' : ' hidden'}`));
+
+// Record the refresh so the Pages build can say how fresh the catalog is.
+await mkdir(dirname(CATALOG_RUN), { recursive: true });
+await writeFile(CATALOG_RUN, `${JSON.stringify({
+    refreshedAt: new Date().toISOString(),
+    deals: products.length,
+    guides: guides.length,
+    urls: urls.length,
+}, null, 2)}\n`);
 
 console.log(`${products.length} deals, ${cats.length} categories, ${guides.length} guides → ${urls.length} URLs in sitemap.xml`);

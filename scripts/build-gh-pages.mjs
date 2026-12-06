@@ -11,6 +11,12 @@
 //   /<base>/api?tg=<src>  -> the catalog Lambda (?tg= Telegram invite)
 //   /<base>/d/<id>        -> the catalog Lambda (?share=<id>, link preview)
 //
+// It also stamps the home page footer with when the catalog pages were last
+// refreshed from the API, read from the .build/catalog.json that
+// scripts/build-pages.mjs leaves behind, so the Pages copy says how fresh it is.
+// Without that file (a push-only deploy) the stamp says the pages came from the
+// repo and no live refresh happened.
+//
 // On OpenKBS nothing changes: `openkbs site deploy` still uploads site/.
 //
 //   node scripts/build-gh-pages.mjs
@@ -21,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE_DIR = join(ROOT, 'site');
 const OUT_DIR = join(ROOT, '_site');
+const CATALOG_RUN = join(ROOT, '.build', 'catalog.json');
 const API = 'https://ghzfcfbdwidurfqkjaateras4m0hnndz.lambda-url.eu-central-1.on.aws/';
 
 // "owner/repo" -> /repo ; an <owner>.github.io repository is served at the root
@@ -119,6 +126,33 @@ for (const rel of files) {
     }
 }
 
+// The build stamp: when the catalog pages were last rebuilt from the live API.
+const formatUtc = (iso) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const hh = String(d.getUTCHours()).padStart(2, '0');
+    const mm = String(d.getUTCMinutes()).padStart(2, '0');
+    return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()} ${hh}:${mm} UTC`;
+};
+
+let catalog = null;
+try {
+    catalog = JSON.parse(await readFile(CATALOG_RUN, 'utf8'));
+} catch {
+    catalog = null;
+}
+
+const builtAt = formatUtc(new Date().toISOString());
+const catalogAt = catalog && formatUtc(catalog.refreshedAt);
+const stampText = catalogAt
+    ? `Catalog refreshed from the API on ${catalogAt}`
+      + (catalog.deals ? ` · ${catalog.deals} deals` : '')
+      + (catalog.guides ? `, ${catalog.guides} guides` : '')
+      + ` · Pages build ${builtAt}`
+    : `Catalog pages come from the repo, not a live API refresh (Pages build ${builtAt})`;
+const stamp = `        <p id="build-stamp" style="margin:14px 0 0;font-size:11px;line-height:1.6;opacity:.65">${stampText}</p>`;
+
 // /api is a directory so that Pages answers /api?go=… with 200 (and keeps the
 // query string) before the redirect runs.
 await mkdir(join(OUT_DIR, 'api'), { recursive: true });
@@ -132,7 +166,20 @@ await writeFile(
     notFound.includes('</head>') ? notFound.replace('</head>', `${notFoundShim}</head>`) : notFoundShim + notFound,
 );
 
+// Home page: the visible stamp in the footer, plus a meta tag so the freshness
+// can be checked with a single curl.
+const homePath = join(OUT_DIR, 'index.html');
+const home = await readFile(homePath, 'utf8');
+const meta = `<meta name="catalog-refreshed" content="${catalog && catalog.refreshedAt ? catalog.refreshedAt : ''}">`;
+await writeFile(
+    homePath,
+    home
+        .replace(/\n\s*<\/head>/, `\n    ${meta}\n    </head>`)
+        .replace(/\n\s*<\/footer>/, `\n${stamp}\n        </footer>`),
+);
+
 // No Jekyll: serve the files exactly as built.
 await writeFile(join(OUT_DIR, '.nojekyll'), '');
 
 console.log(`Built _site (base "${BASE || '/'}"): ${files.length} files copied, ${rewritten} rewritten.`);
+console.log(`Catalog stamp: ${catalogAt || 'no live refresh in this build'}`);
