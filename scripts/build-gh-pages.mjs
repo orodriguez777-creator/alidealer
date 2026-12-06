@@ -1,0 +1,138 @@
+// Builds _site/ — the GitHub Pages copy of the storefront, with no OpenKBS
+// involvement at all.
+//
+// GitHub Pages serves a project site under a sub-path
+// (https://<user>.github.io/<repo>/), while every page in site/ links with
+// root-absolute URLs (/styles.css, /category/electronics). This script copies
+// site/ to _site/ and rewrites those URLs to the sub-path, then adds the two
+// shims a static host needs:
+//
+//   /<base>/api?go=<id>   -> the catalog Lambda (?go= counts the click)
+//   /<base>/api?tg=<src>  -> the catalog Lambda (?tg= Telegram invite)
+//   /<base>/d/<id>        -> the catalog Lambda (?share=<id>, link preview)
+//
+// On OpenKBS nothing changes: `openkbs site deploy` still uploads site/.
+//
+//   node scripts/build-gh-pages.mjs
+import { cp, mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
+import { dirname, extname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SITE_DIR = join(ROOT, 'site');
+const OUT_DIR = join(ROOT, '_site');
+const API = 'https://ghzfcfbdwidurfqkjaateras4m0hnndz.lambda-url.eu-central-1.on.aws/';
+
+// "owner/repo" -> /repo ; an <owner>.github.io repository is served at the root
+const repo = (process.env.GITHUB_REPOSITORY || '').split('/')[1] || 'alidealer';
+const BASE = repo.endsWith('.github.io') ? '' : `/${repo}`;
+
+// A quoted string that starts with a single slash and continues with a path
+// character. Deliberately skips "/" on its own (used by split('/')),
+// "//host" protocol-relative URLs and the "/>" of an inline SVG self-closing tag.
+const QUOTED_PATH = /(["'`])\/(?=[A-Za-z0-9_.?\-])/g;
+// href="/" / src="/" — the bare root link, which QUOTED_PATH deliberately skips.
+const BARE_ROOT = /\b(href|src|action)=(["'])\/\2/g;
+
+const rewriteHtml = (src) =>
+    src
+        .replace(QUOTED_PATH, `$1${BASE}/`)
+        .replace(BARE_ROOT, (m, attr, q) => `${attr}=${q}${BASE}/${q}`);
+
+const rewriteJs = (src) => src.replace(QUOTED_PATH, `$1${BASE}/`);
+// The service worker precaches the site shell; its bare '/' entry is skipped by
+// QUOTED_PATH (which leaves split('/') alone), so point it at the sub-path.
+const rewriteServiceWorker = (src) => rewriteJs(src).replace("['/',", `['${BASE}/',`);
+const rewriteJson = (src) => src.replace(QUOTED_PATH, `$1${BASE}/`).replace(/"\/"/g, `"${BASE}/"`);
+
+async function walk(dir, base = dir) {
+    const out = [];
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...await walk(full, base));
+        else out.push(relative(base, full));
+    }
+    return out;
+}
+
+const pageShim = `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="robots" content="noindex">
+    <title>Redirecting…</title>
+    <script>
+        // /api?go=<id>, /api?tg=<source> — the catalog Lambda owns these routes.
+        location.replace(${JSON.stringify(API)} + (location.search || ''));
+    </script>
+</head>
+<body>
+    <p><a href="${API}">Continue</a></p>
+</body>
+</html>
+`;
+
+const notFoundShim = `<script>
+    (function () {
+        var base = ${JSON.stringify(BASE)};
+        var api = ${JSON.stringify(API)};
+        var path = location.pathname;
+        var rest = base && path.indexOf(base + '/') === 0 ? path.slice(base.length) : path;
+
+        // /d/<id> and /d/he/<id> — the deal's link-preview route on the Lambda.
+        var share = rest.match(/^\\/d\\/(.+)$/);
+        if (share) return location.replace(api + '?share=' + encodeURIComponent(share[1]));
+
+        // Any other path that lost the sub-path (old bookmark, external link).
+        if (base && path !== base && path.indexOf(base + '/') !== 0) {
+            return location.replace(base + path + location.search + location.hash);
+        }
+
+        // GitHub Pages may not map an extensionless URL to its .html file.
+        if (/^\\/[^.]*$/.test(rest) && !/\\/$/.test(rest)) {
+            return location.replace(path + '.html' + location.search + location.hash);
+        }
+    })();
+</script>
+`;
+
+await mkdir(OUT_DIR, { recursive: true });
+await cp(SITE_DIR, OUT_DIR, { recursive: true });
+
+const files = await walk(OUT_DIR);
+let rewritten = 0;
+
+for (const rel of files) {
+    const ext = extname(rel).toLowerCase();
+    const file = join(OUT_DIR, rel);
+
+    if (ext === '.html' || ext === '.htm') {
+        await writeFile(file, rewriteHtml(await readFile(file, 'utf8')));
+        rewritten++;
+    } else if (ext === '.js') {
+        const src = await readFile(file, 'utf8');
+        await writeFile(file, rel === 'sw.js' ? rewriteServiceWorker(src) : rewriteJs(src));
+        rewritten++;
+    } else if (rel === 'manifest.json') {
+        await writeFile(file, rewriteJson(await readFile(file, 'utf8')));
+        rewritten++;
+    }
+}
+
+// /api is a directory so that Pages answers /api?go=… with 200 (and keeps the
+// query string) before the redirect runs.
+await mkdir(join(OUT_DIR, 'api'), { recursive: true });
+await writeFile(join(OUT_DIR, 'api', 'index.html'), pageShim);
+
+// 404.html: keep the branded page, add the /d/ and .html-fallback shims.
+const notFoundPath = join(OUT_DIR, '404.html');
+const notFound = await readFile(notFoundPath, 'utf8');
+await writeFile(
+    notFoundPath,
+    notFound.includes('</head>') ? notFound.replace('</head>', `${notFoundShim}</head>`) : notFoundShim + notFound,
+);
+
+// No Jekyll: serve the files exactly as built.
+await writeFile(join(OUT_DIR, '.nojekyll'), '');
+
+console.log(`Built _site (base "${BASE || '/'}"): ${files.length} files copied, ${rewritten} rewritten.`);

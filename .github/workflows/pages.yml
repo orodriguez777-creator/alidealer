@@ -1,0 +1,51 @@
+name: Deploy site to GitHub Pages
+
+# Independent hosting for the storefront: publishes site/ through GitHub Pages,
+# with no OpenKBS step. The catalog API keeps living on its own Lambda URL.
+# Source of truth stays site/; scripts/build-gh-pages.mjs only adapts the copy
+# for the /<repo>/ sub-path and adds the /api and /d redirects.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'site/**'
+      - 'scripts/build-gh-pages.mjs'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the Pages copy
+        run: node scripts/build-gh-pages.mjs
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
