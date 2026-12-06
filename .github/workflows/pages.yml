@@ -4,6 +4,12 @@ name: Deploy site to GitHub Pages
 # with no OpenKBS step. The catalog API keeps living on its own Lambda URL.
 # Source of truth stays site/; scripts/build-gh-pages.mjs only adapts the copy
 # for the /<repo>/ sub-path and adds the /api and /d redirects.
+#
+# Deals are added in admin and land in the API, never in git, so a push alone
+# would leave the Pages catalog frozen. The schedule rebuilds the deal, category
+# and guide pages from the live API first (scripts/build-pages.mjs), then builds
+# and deploys the Pages copy. A push of site/ skips that refresh and only
+# republishes what is in the repo.
 
 on:
   push:
@@ -11,7 +17,11 @@ on:
     paths:
       - 'site/**'
       - 'scripts/build-gh-pages.mjs'
+      - 'scripts/build-pages.mjs'
       - '.github/workflows/pages.yml'
+  schedule:
+    # 04:17 UTC every day — the catalog does not change faster than that.
+    - cron: '17 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -31,6 +41,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Only on the schedule and manual runs: regenerate the deal, category and
+      # guide pages from the live catalog, so deals added in admin reach Pages.
+      # A failed fetch throws, the job fails and the last good deploy stays live.
+      - name: Refresh catalog pages from the live API
+        if: github.event_name != 'push'
+        run: node scripts/build-pages.mjs
       - name: Build the Pages copy
         run: node scripts/build-gh-pages.mjs
       - uses: actions/configure-pages@v5
