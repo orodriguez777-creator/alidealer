@@ -498,7 +498,7 @@ footer a { color: inherit; }
 /* buying guides (scripts/build-pages.mjs) */
 .guide-item { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 18px; padding: 18px 0; border-top: 1px solid var(--line); }
 .guide-item .guide-img img { width: 150px; height: 150px; object-fit: cover; border-radius: var(--radius); border: 1px solid var(--line); display: block; }
-.guide-item h2 { margin-top: 0; }
+.guide-item h2 { margin-top: 0; overflow-wrap: anywhere; }
 .guide-foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 @media (max-width: 600px) { .guide-item { grid-template-columns: 96px minmax(0, 1fr); } .guide-item .guide-img img { width: 96px; height: 96px; } }
 
