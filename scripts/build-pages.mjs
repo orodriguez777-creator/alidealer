@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const SITE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'site');
 const ORIGIN = 'https://alidealer.com';
 const API = 'https://ghzfcfbdwidurfqkjaateras4m0hnndz.lambda-url.eu-central-1.on.aws/';
-const ASSET_V = 26;
+const ASSET_V = 27;
 const INSTAGRAM = 'https://www.instagram.com/alidealer2026/';
 const CONTACT = 'orodriguez777@gmail.com';
 const POLICY_DATE = { en: 'October 13, 2026', he: '13 באוקטובר 2026' };

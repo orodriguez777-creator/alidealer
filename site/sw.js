@@ -1,7 +1,7 @@
 // Lets the site install as an app and open without a connection.
 // Always tries the network first so deals and prices are never stale.
 const CACHE = 'alidealer-v2';
-const SHELL = ['/', '/offline', '/styles.css?v=18', '/config.js?v=18', '/store.js?v=19', '/icon-192.png', '/cart.png'];
+const SHELL = ['/', '/offline', '/styles.css?v=27', '/config.js?v=18', '/store.js?v=19', '/icon-192.png', '/cart.png'];
 
 self.addEventListener('install', (e) => {
     e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
