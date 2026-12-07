@@ -1,7 +1,8 @@
 /**
  * Affiliate catalog API
  *
- * Public:  list, GET ?go=<productId> (count the click, redirect to the product page),
+ * Public:  list, agency-today (the deals the agency pipeline scheduled for today),
+ *          GET ?go=<productId> (count the click, redirect to the product page),
  *          GET ?share=[he/]<productId> (link-preview page for one deal),
  *          GET ?tg=<source> (redirect to that source's Telegram invite link)
  * Admin:   login, detect, save, delete, stats, post, suggestions, suggest-*  (require ADMIN_PASSWORD-derived token)
@@ -18,7 +19,7 @@
  */
 import { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
-import { initAgency, agencyAction, agencyHourly, approvedGuides, recordVisit, inviteLink } from './agency.mjs';
+import { initAgency, agencyAction, agencyHourly, approvedGuides, todayDeals, recordVisit, inviteLink } from './agency.mjs';
 
 const s3 = new S3Client({ region: process.env.AWS_REGION || 'eu-central-1' });
 const DATA_KEY = 'data/products.json';
@@ -861,6 +862,9 @@ export const handler = async (event) => {
 
             case 'agency-guides':
                 return json({ guides: await approvedGuides() });
+
+            case 'agency-today':
+                return json({ deals: await todayDeals() });
         }
 
         if (!isAdmin(event)) return json({ error: 'Unauthorized' }, 401);

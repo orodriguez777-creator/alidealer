@@ -1,5 +1,7 @@
-// Posts one deal per run. The day's 3 deals come from a date-seeded shuffle of the
-// whole catalog, so no history is needed and nothing repeats within a day.
+// Posts one deal per run. The deals are the ones the agency pipeline scheduled for the
+// day: that pipeline is also what posts to TikTok, so Telegram and TikTok carry the same
+// items. If the pipeline has nothing due (or the API is too old to answer), the bot falls
+// back to a date-seeded shuffle of the catalog, so a broken pipeline never mutes it.
 const API = 'https://ghzfcfbdwidurfqkjaateras4m0hnndz.lambda-url.eu-central-1.on.aws/';
 const ORIGIN = 'https://alidealer.com';
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -11,9 +13,9 @@ if (!TOKEN || !CHAT) throw new Error('Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHA
 
 const he = LANG === 'he';
 const hour = new Date().getUTCHours();
-const slot = process.env.SLOT !== undefined && process.env.SLOT !== ''
-    ? Number(process.env.SLOT) % 3
-    : hour < 10 ? 0 : hour < 14 ? 1 : 2;
+const slotRaw = Number(process.env.SLOT);
+const slotInput = process.env.SLOT !== undefined && process.env.SLOT !== '' && Number.isFinite(slotRaw) ? Math.abs(slotRaw) % 3 : null;
+const slot = slotInput ?? (hour < 10 ? 0 : hour < 14 ? 1 : 2);
 
 // seeded shuffle: same day -> same order, new day -> new order
 function rng(seed) {
@@ -41,7 +43,45 @@ if (!pool.length) throw new Error('No products came back from the API');
 const rand = rng(today);
 const order = [...pool];
 for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-const p = order[slot % order.length];
+const shuffled = () => order[slot % order.length];
+
+// Which deal the pipeline scheduled for this slot (a scheduled run takes the slot closest
+// to now, a manual run with SLOT takes that slot). No match → nothing to mirror today.
+async function pickFromAgency() {
+    let deals;
+    try {
+        const r = await fetch(API, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'agency-today' }),
+            signal: AbortSignal.timeout(20000),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!Array.isArray(d.deals)) throw new Error(d.error || `HTTP ${r.status}`);
+        deals = d.deals;
+    } catch (e) {
+        console.error(`[agency-today] ${e.message}; posting the catalog pick instead`);
+        return { product: shuffled(), why: 'the pipeline list was unavailable' };
+    }
+    if (!deals.length) return { product: null, why: 'the pipeline scheduled no deal for today' };
+    const at = (x) => Date.parse(x.slot);
+    const match = slotInput !== null
+        ? deals[slotInput]
+        : deals.reduce((a, b) => Math.abs(at(b) - Date.now()) < Math.abs(at(a) - Date.now()) ? b : a);
+    if (!match || (slotInput === null && Math.abs(at(match) - Date.now()) > 3 * 3600000)) {
+        return { product: null, why: 'no pipeline deal is due around now' };
+    }
+    const product = pool.find(x => x.id === match.productId);
+    return product
+        ? { product, why: '' }
+        : { product: null, why: `the pipeline deal ${match.productId} is no longer in the catalog` };
+}
+
+const chosen = await pickFromAgency();
+if (!chosen.product) {
+    console.log(`Nothing posted: ${chosen.why}.`);
+    process.exit(0);
+}
+const p = chosen.product;
 
 const title = (he && p.titleHe) || p.title;
 const price = priceOf(p.price);
@@ -95,4 +135,4 @@ catch (e) {
     if (!/photo|image|file|wrong type/i.test(e.message)) throw e;
     await tg('sendMessage', { chat_id: CHAT, text: caption });
 }
-console.log(`Slot ${slot}: posted "${title}"`);
+console.log(`Slot ${slot}: posted "${title}"${chosen.why ? ` (${chosen.why})` : ' (the pipeline pick)'}`);

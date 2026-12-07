@@ -1310,3 +1310,17 @@ export async function agencyAction(body) {
 export async function approvedGuides() {
     return (await loadAgency()).guides.filter(g => g.status === 'approved');
 }
+
+// Public: the deals the pipeline scheduled for today, in slot order. The Telegram bot
+// reads this so it announces the same items that go out to TikTok and the other channels.
+export async function todayDeals() {
+    const doc = await loadAgency();
+    const today = ilDate(Date.now());
+    return doc.drafts
+        .filter(d => {
+            const at = Date.parse(d.slot || '');
+            return d.productId && d.status !== 'skipped' && Number.isFinite(at) && ilDate(at) === today;
+        })
+        .sort((a, b) => Date.parse(a.slot) - Date.parse(b.slot))
+        .map(d => ({ slot: d.slot, productId: d.productId }));
+}
