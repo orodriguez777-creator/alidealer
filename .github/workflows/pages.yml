@@ -10,6 +10,15 @@ name: Deploy site to GitHub Pages
 # and guide pages from the live API first (scripts/build-pages.mjs), then builds
 # and deploys the Pages copy. A push of site/ skips that refresh and only
 # republishes what is in the repo.
+#
+# Prerequisite, once per repository: Settings → Pages → Build and deployment →
+# Source: GitHub Actions. Pushing this workflow does not create the Pages site,
+# and the workflow token cannot create it (that is a repository-administration
+# operation, which GITHUB_TOKEN is never granted — so the `enablement: true`
+# input of configure-pages fails with "Create Pages site failed: Resource not
+# accessible by integration" however wide `permissions:` is). Until the setting
+# is on, the "Check that GitHub Pages is enabled" step below fails with an
+# explicit message instead of that misleading one.
 
 on:
   push:
@@ -49,9 +58,22 @@ jobs:
         run: node scripts/build-pages.mjs
       - name: Build the Pages copy
         run: node scripts/build-gh-pages.mjs
+      # Fail with the actual remedy when Pages was never switched on. Without
+      # this, configure-pages reports "Resource not accessible by integration",
+      # which reads like a permissions bug in this file and is not.
+      - name: Check that GitHub Pages is enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/pages")
+          if [ "$code" != "200" ]; then
+            echo "::error title=GitHub Pages is not enabled::The Pages API answered $code for $GITHUB_REPOSITORY. Enable it once at Settings → Pages → Build and deployment → Source: GitHub Actions, then re-run this job. No change to this workflow can do it: creating the Pages site needs repository administration, which GITHUB_TOKEN is never granted."
+            exit 1
+          fi
       - uses: actions/configure-pages@v5
-        with:
-          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
