@@ -18,6 +18,7 @@ import { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command, Del
 import { randomUUID, createHash } from 'node:crypto';
 import { writeFileSync, rmSync } from 'node:fs';
 import { tools as reelTools, motionClip, render as renderReel } from './reel.mjs';
+import { digestText } from './digest.mjs';
 
 const s3 = new S3Client({ region: process.env.AWS_REGION || 'eu-central-1' });
 const AGENCY_KEY = 'data/agency.json';
@@ -1078,7 +1079,43 @@ export async function agencyHourly(deadline) {
         if (Date.now() < deadline - 60000) try { await runReport(); done.push('report'); } catch (e) { console.error('[agency report]', e); }
         if (doc.settings.guides && Date.now() < deadline - 100000) try { await runGuide(); done.push('guide'); } catch (e) { console.error('[agency guide]', e); }
     }
+    // one short report a day, once the last slot has had time to go out
+    if (+now.hour >= 21 && doc.lastDigest !== ilDate(Date.now()) && Date.now() < deadline - 45000) {
+        try { if (await sendDigest()) done.push('digest'); } catch (e) { console.error('[digest]', e.message); }
+    }
     return done;
+}
+
+// One short Telegram message a day: what went out where, what failed, what is still
+// waiting. Without it a dead channel or an expired token is only found in the admin.
+async function sendDigest() {
+    const doc = await loadAgency();
+    const st = doc.settings;
+    const chat = env('AGENCY_DIGEST_CHAT') || st.telegramChat;
+    if (!chat) { console.log('[digest] no chat to report to (set AGENCY_DIGEST_CHAT)'); return ''; }
+    const today = ilDate(Date.now());
+    const drafts = doc.drafts
+        .filter(d => d.slot && d.status !== 'skipped' && Number.isFinite(Date.parse(d.slot)) && ilDate(Date.parse(d.slot)) === today)
+        .sort((a, b) => Date.parse(a.slot) - Date.parse(b.slot))
+        .map(d => {
+            const t = ilParts(Date.parse(d.slot));
+            return { title: d.title, status: d.status, time: `${t.hour}:${t.minute}`, results: d.results };
+        });
+    const auth = st.channels.includes('tiktok') ? await getJson(TT_AUTH_KEY, null).catch(() => null) : null;
+    const text = digestText({
+        date: today,
+        drafts,
+        channelNames: Object.fromEntries(st.channels.filter(c => CHANNELS[c]).map(c => [c, CHANNELS[c].name])),
+        connected: connection(st),
+        tiktokDaysLeft: auth?.refresh_expires_at ? Math.round((auth.refresh_expires_at - Date.now()) / 86400000) : null,
+        telegramByBot: st.channels.includes('telegram') && !connection(st).telegram,
+    });
+    await callJson(`${tgApi()}/sendMessage`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }),
+    });
+    await mutate(d => { d.lastDigest = today; });
+    return text;
 }
 
 // ---------- admin actions ----------
