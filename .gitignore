@@ -2,6 +2,8 @@ node_modules/
 _site/
 .*
 !.gitignore
+# `.*` above also hides .github, which is where workflows live
+!/.github/
 openkbs.local.json
 
 # openkbs: skills and AI instructions travel with the repo
