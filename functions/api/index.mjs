@@ -1,7 +1,8 @@
 /**
  * Affiliate catalog API
  *
- * Public:  list, agency-today (the deals the agency pipeline scheduled for today),
+ * Public:  list, agency-today (the deals the agency pipeline scheduled for today, and
+ *          whether it posts the caller's Telegram chat itself),
  *          GET ?go=<productId> (count the click, redirect to the product page),
  *          GET ?share=[he/]<productId> (link-preview page for one deal),
  *          GET ?tg=<source> (redirect to that source's Telegram invite link)
@@ -864,7 +865,7 @@ export const handler = async (event) => {
                 return json({ guides: await approvedGuides() });
 
             case 'agency-today':
-                return json({ deals: await todayDeals() });
+                return json(await todayDeals(body.chat));
         }
 
         if (!isAdmin(event)) return json({ error: 'Unauthorized' }, 401);

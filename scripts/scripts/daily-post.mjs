@@ -52,11 +52,13 @@ async function pickFromAgency() {
     try {
         const r = await fetch(API, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'agency-today' }),
+            body: JSON.stringify({ action: 'agency-today', chat: CHAT }),
             signal: AbortSignal.timeout(20000),
         });
         const d = await r.json().catch(() => ({}));
         if (!Array.isArray(d.deals)) throw new Error(d.error || `HTTP ${r.status}`);
+        // the pipeline posts this very channel itself, so a post here would be the second one
+        if (d.telegram) return { product: null, why: 'the pipeline posts this Telegram channel itself (Agency → Telegram)' };
         deals = d.deals;
     } catch (e) {
         console.error(`[agency-today] ${e.message}; posting the catalog pick instead`);

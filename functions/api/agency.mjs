@@ -1311,16 +1311,45 @@ export async function approvedGuides() {
     return (await loadAgency()).guides.filter(g => g.status === 'approved');
 }
 
+const normChat = (v) => String(v || '').trim().replace(/^@/, '').toLowerCase();
+
+// The pipeline's own Telegram channel, as saved in the admin settings. The bot posts with
+// the same token, so getChat tells us whether the two names ("@shop" and "-100…") are the
+// same channel; without a token it stays a plain string comparison. Cached for a while,
+// since this runs on a public action.
+let ownChatCache = { key: '', at: 0, chat: null };
+async function ownTelegramChat(st) {
+    if (!st.telegramChat) return null;
+    if (ownChatCache.key === st.telegramChat && Date.now() - ownChatCache.at < 10 * 60000) return ownChatCache.chat;
+    const chat = env('TELEGRAM_BOT_TOKEN')
+        ? await callJson(`${tgApi()}/getChat?chat_id=${encodeURIComponent(st.telegramChat)}`).then(r => r.result).catch(() => null)
+        : null;
+    const value = { key: normChat(st.telegramChat), id: chat ? String(chat.id) : '', username: String(chat?.username || '').toLowerCase() };
+    ownChatCache = { key: st.telegramChat, at: Date.now(), chat: value };
+    return value;
+}
+const sameChat = (own, chat) => {
+    const c = normChat(chat);
+    return !!c && !!own && (c === own.key || (!!own.id && c === own.id) || (!!own.username && c === own.username));
+};
+
 // Public: the deals the pipeline scheduled for today, in slot order. The Telegram bot
 // reads this so it announces the same items that go out to TikTok and the other channels.
-export async function todayDeals() {
+// `telegram` says the pipeline also posts that chat by itself, so the bot must stay out.
+export async function todayDeals(chat) {
     const doc = await loadAgency();
+    const st = doc.settings;
     const today = ilDate(Date.now());
-    return doc.drafts
+    const deals = doc.drafts
         .filter(d => {
             const at = Date.parse(d.slot || '');
             return d.productId && d.status !== 'skipped' && Number.isFinite(at) && ilDate(at) === today;
         })
         .sort((a, b) => Date.parse(a.slot) - Date.parse(b.slot))
         .map(d => ({ slot: d.slot, productId: d.productId }));
+    // publishDraft sends to Telegram when the chat is saved, the channel is switched on
+    // and the token is in the function's env — the same conditions as `connection()`
+    const own = st.channels.includes('telegram') && st.telegramChat && env('TELEGRAM_BOT_TOKEN')
+        ? await ownTelegramChat(st) : null;
+    return { deals, telegram: sameChat(own, chat) };
 }
