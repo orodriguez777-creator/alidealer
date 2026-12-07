@@ -11,6 +11,10 @@
 //   /<base>/api?tg=<src>  -> the catalog Lambda (?tg= Telegram invite)
 //   /<base>/d/<id>        -> the catalog Lambda (?share=<id>, link preview)
 //
+// and mirrors each category page as category/<slug>/index.html, because Pages
+// answers /<base>/category/<slug> from the .html file but 404s the same URL
+// with a trailing slash, where it goes looking for a directory index.
+//
 // It also stamps the home page footer with when the catalog pages were last
 // refreshed from the API, read from the .build/catalog.json that
 // scripts/build-pages.mjs leaves behind, so the Pages copy says how fresh it is.
@@ -126,6 +130,16 @@ for (const rel of files) {
     }
 }
 
+// Trailing-slash category URLs: /<base>/category/<slug>/ needs a directory
+// index, which the .html files alone don't provide. Written after the rewrite
+// pass so the mirror carries the sub-path links too.
+const categoryPages = files.filter(rel => /^(he\/)?category\/[^/]+\.html$/.test(rel));
+for (const rel of categoryPages) {
+    const dir = rel.replace(/\.html$/, '');
+    await mkdir(join(OUT_DIR, dir), { recursive: true });
+    await writeFile(join(OUT_DIR, dir, 'index.html'), await readFile(join(OUT_DIR, rel), 'utf8'));
+}
+
 // The build stamp: when the catalog pages were last rebuilt from the live API.
 const formatUtc = (iso) => {
     const d = new Date(iso);
@@ -181,5 +195,5 @@ await writeFile(
 // No Jekyll: serve the files exactly as built.
 await writeFile(join(OUT_DIR, '.nojekyll'), '');
 
-console.log(`Built _site (base "${BASE || '/'}"): ${files.length} files copied, ${rewritten} rewritten.`);
+console.log(`Built _site (base "${BASE || '/'}"): ${files.length} files copied, ${rewritten} rewritten, ${categoryPages.length} category pages mirrored for trailing-slash URLs.`);
 console.log(`Catalog stamp: ${catalogAt || 'no live refresh in this build'}`);
